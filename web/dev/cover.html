@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Capa (dev)</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; background: #0b1520; color: #efe4c6; font: 13px/1.45 system-ui, sans-serif; padding: 12px; }
+    canvas { display: block; width: 1280px; max-width: 100%; height: auto; margin: 0 0 12px; border: 1px solid rgba(201,164,92,.4); }
+  </style>
+</head>
+<body>
+  <div id="status">Lendo os dados...</div>
+  <div id="out"></div>
+  <script type="module">
+    // Cover / social preview (1280x640) from the real map: the trailer's stage renders the map, the title card is
+    // drawn on top in the same style as dev/trailer/overlays.js, with the site's flag emblem (web/favicon.svg).
+    import { loadStage } from "./trailer/stage.js";
+
+    const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
+    const GOLD_HI = "#ecd08e", INK = "#efe4c6";
+    const W = 1280, H = 640, SS = 2;
+
+    // Terra à Vista has no military.json (out of scope); the stage asks for it, so a missing data file reads as null.
+    const realFetch = window.fetch.bind(window);
+    window.fetch = async (u, o) => {
+      const r = await realFetch(u, o);
+      if (!r.ok && String(u).includes("/data/")) return new Response("null", { headers: { "content-type": "application/json" } });
+      return r;
+    };
+    const stage = await loadStage("../data/");
+    const emblemImg = new Image();
+    emblemImg.src = "../favicon.svg";
+    await emblemImg.decode();
+
+    const g = stage.w.grid;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < g.size; i++) {
+      if (stage.w.raw.owner[i] < 0) continue;
+      const x = g.cx(i), y = g.cy(i);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const land = { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+    const fitW = (W * 0.98) / (land.w + 2 * g.R) * g.R; // land width fills the frame
+    const fitH = (H * 0.92) / (land.h + 2 * g.R) * g.R; // whole land visible
+
+    function spacing(ctx, px) { if ("letterSpacing" in ctx) ctx.letterSpacing = `${px}px`; }
+
+    function vignette(ctx, k, inner = 0.35) {
+      const gr = ctx.createRadialGradient(W / 2, H / 2, H * inner, W / 2, H / 2, H * 1.05);
+      gr.addColorStop(0, "rgba(4,8,14,0)");
+      gr.addColorStop(1, `rgba(4,8,14,${k})`);
+      ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+    }
+    function darken(ctx, a) { ctx.fillStyle = `rgba(5,9,15,${a})`; ctx.fillRect(0, 0, W, H); }
+    function band(ctx, yc, h, a) {
+      const gr = ctx.createLinearGradient(0, yc - h / 2, 0, yc + h / 2);
+      gr.addColorStop(0, "rgba(5,9,15,0)");
+      gr.addColorStop(0.5, `rgba(5,9,15,${a})`);
+      gr.addColorStop(1, "rgba(5,9,15,0)");
+      ctx.fillStyle = gr; ctx.fillRect(0, yc - h / 2, W, h);
+    }
+
+    function emblem(ctx, x, y, r) {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = r * 0.5; ctx.shadowOffsetY = r * 0.06;
+      ctx.beginPath(); ctx.arc(x, y, r * 1.02, 0, Math.PI * 2); ctx.fillStyle = "#120d06"; ctx.fill();
+      ctx.restore();
+      ctx.drawImage(emblemImg, x - r, y - r, 2 * r, 2 * r);
+    }
+
+    function ornament(ctx, cx, y, half) {
+      const gr = ctx.createLinearGradient(cx - half, 0, cx + half, 0);
+      gr.addColorStop(0, "rgba(201,164,92,0)");
+      gr.addColorStop(0.5, "rgba(236,208,142,1)");
+      gr.addColorStop(1, "rgba(201,164,92,0)");
+      ctx.fillStyle = gr;
+      ctx.fillRect(cx - half, y - 0.75, half - 13, 1.5);
+      ctx.fillRect(cx + 13, y - 0.75, half - 13, 1.5);
+      ctx.beginPath();
+      ctx.moveTo(cx, y - 5); ctx.lineTo(cx + 6.5, y); ctx.lineTo(cx, y + 5); ctx.lineTo(cx - 6.5, y); ctx.closePath();
+      ctx.fillStyle = GOLD_HI; ctx.fill();
+    }
+
+    // Letter spacing adds space after the last glyph too; shift by half of it so the word is optically centred.
+    function goldText(ctx, text, x, y, px, track) {
+      ctx.save();
+      ctx.font = `bold ${px}px ${SERIF}`;
+      spacing(ctx, px * track);
+      ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+      x += (px * track) / 2;
+      ctx.fillStyle = "rgba(0,0,0,.75)";
+      ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = px * 0.25;
+      ctx.fillText(text, x, y + px * 0.04);
+      ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+      const gr = ctx.createLinearGradient(0, y - px * 0.75, 0, y + px * 0.05);
+      gr.addColorStop(0, "#fff0c4"); gr.addColorStop(0.45, "#ecd08e"); gr.addColorStop(0.55, "#c9a45c"); gr.addColorStop(1, "#8f6a2c");
+      ctx.fillStyle = gr; ctx.fillText(text, x, y);
+      ctx.lineWidth = Math.max(1, px / 60); ctx.strokeStyle = "rgba(60,40,10,.55)"; ctx.strokeText(text, x, y);
+      ctx.restore();
+    }
+
+    function plainText(ctx, text, x, y, font, color, track = 0) {
+      ctx.save();
+      ctx.font = font; spacing(ctx, track);
+      ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+      ctx.shadowColor = "rgba(0,0,0,.9)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2;
+      ctx.fillStyle = color; ctx.fillText(text, x + track / 2, y);
+      ctx.restore();
+    }
+
+    function titleBlock(ctx, o) {
+      const { cy, title, sub, titlePx = 104, track = 0.16, er = 30, eGap = 96, half = 300, subPx = 30 } = o;
+      emblem(ctx, W / 2, cy - titlePx * 0.36 - eGap, er);
+      goldText(ctx, title, W / 2, cy, titlePx, track);
+      ornament(ctx, W / 2, cy + 34, half);
+      plainText(ctx, sub, W / 2, cy + 34 + subPx * 1.6, `italic ${subPx}px ${SERIF}`, INK, 0.6);
+    }
+
+    const OPTIONS = {
+      // 1. Terrain map filling the frame, title centred: closest to the reference title card.
+      1: {
+        view: { x: land.cx + land.w * 0.03, y: land.cy + land.h * 0.06, rpx: fitH * 1.32, lens: null, banners: false, resources: false, labels: false },
+        overlay(ctx) {
+          darken(ctx, 0.4); vignette(ctx, 0.85);
+          band(ctx, H * 0.52, 300, 0.35);
+          titleBlock(ctx, { cy: H * 0.55, title: "BRASIL", sub: "como jogo de estratégia — feito de dados públicos", titlePx: 112, track: 0.2, er: 32, eGap: 92 });
+        },
+      },
+      // 2. Native vegetation lens, whole country on the left, title block on the right, lower.
+      2: {
+        view: { x: land.cx + land.w * 0.42, y: land.cy - land.h * 0.02, rpx: fitH * 1.0, lens: "forest", banners: false, resources: false, labels: false },
+        overlay(ctx) {
+          darken(ctx, 0.22); vignette(ctx, 0.75, 0.45);
+          const gr = ctx.createLinearGradient(W * 0.38, 0, W, 0);
+          gr.addColorStop(0, "rgba(5,9,15,0)"); gr.addColorStop(0.3, "rgba(5,9,15,.55)"); gr.addColorStop(1, "rgba(5,9,15,.75)");
+          ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+          ctx.save(); ctx.translate(W * 0.21, 0);
+          titleBlock(ctx, { cy: H * 0.64, title: "BRASIL", sub: "o país como jogo de estratégia", titlePx: 92, track: 0.18, er: 28, eGap: 82, half: 240, subPx: 26 });
+          plainText(ctx, "feito de dados públicos do IBGE e de outras fontes abertas", W / 2, H * 0.64 + 118, `italic 19px ${SERIF}`, "#b9ab88", 0.4);
+          ctx.restore();
+        },
+      },
+      // 3. Closer crop on the Amazon with city banners, darker vignette, larger emblem, "O BRASIL".
+      3: {
+        view: { x: 2130, y: 1395, rpx: fitW * 2.0, lens: null, banners: true, resources: true, labels: false },
+        overlay(ctx) {
+          darken(ctx, 0.48);
+          vignette(ctx, 0.97, 0.18);
+          band(ctx, H * 0.6, 300, 0.7);
+          titleBlock(ctx, { cy: H * 0.63, title: "O BRASIL", sub: "como jogo de estratégia — feito de dados públicos", titlePx: 96, track: 0.16, er: 52, eGap: 104, half: 320, subPx: 28 });
+        },
+      },
+    };
+
+    // Option 1 with a footer band in the panel style: name left, sources centre, address right.
+    const BAND_H = 60;
+    function footer(ctx) {
+      const y = H - BAND_H;
+      const gr = ctx.createLinearGradient(0, y, 0, H);
+      gr.addColorStop(0, "#1c2938"); gr.addColorStop(1, "#101923");
+      ctx.fillStyle = gr; ctx.fillRect(0, y, W, BAND_H);
+      ctx.fillStyle = "rgba(255,240,200,.07)"; ctx.fillRect(0, y + 1, W, 1); // faint inner highlight
+      ctx.fillStyle = "#c9a45c"; ctx.fillRect(0, y, W, 1);
+      const mid = y + BAND_H / 2 + 5;
+      const pad = 28;
+      const text = (s, x, font, color, align, track = 0) => {
+        ctx.save(); ctx.font = font; spacing(ctx, track); ctx.textAlign = align; ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = color; ctx.fillText(s, align === "left" ? x : x + track / 2, mid); const wd = ctx.measureText(s).width; ctx.restore(); return wd;
+      };
+      const SANS = '-apple-system, "Helvetica Neue", "Segoe UI", system-ui, sans-serif';
+      const lw = text("TERRA À VISTA", pad, `bold 17px ${SERIF}`, "#ecd08e", "left", 3.4);
+      ctx.save(); ctx.font = `500 15px ${SANS}`; const rw = ctx.measureText("ciro-maciel.github.io/terra-a-vista").width; ctx.restore();
+      text("ciro-maciel.github.io/terra-a-vista", W - pad, `500 15px ${SANS}`, "#efe4c6", "right");
+      const sw = text("IBGE · MapBiomas · Comex Stat · Datasus · Inep · Anatel · Tesouro Nacional", W / 2, `14px ${SANS}`, "#b9ab88", "center", 0.3);
+      window.__bandFit = { left: [pad, pad + lw], centre: [W / 2 - sw / 2, W / 2 + sw / 2], right: [W - pad - rw, W - pad] };
+    }
+    OPTIONS["1-com-faixa"] = {
+      view: OPTIONS[1].view,
+      overlay(ctx) {
+        darken(ctx, 0.4); vignette(ctx, 0.85);
+        band(ctx, H * 0.52 - 26, 300, 0.35);
+        titleBlock(ctx, { cy: H * 0.55 - 26, title: "BRASIL", sub: "como jogo de estratégia — feito de dados públicos", titlePx: 112, track: 0.2, er: 32, eGap: 92 });
+        footer(ctx);
+      },
+    };
+    OPTIONS["1-sem-faixa"] = OPTIONS[1];
+    window.__coverRenderSome = async (names) => {
+      const sizes = {};
+      for (const n of names) {
+        const c = await render(n);
+        const r = await fetch(`http://127.0.0.1:8799/terra-a-vista-capa-${n}.png`, { method: "POST", body: c.toDataURL("image/png") });
+        sizes[n] = await r.text();
+      }
+      return { sizes, fit: window.__bandFit };
+    };
+
+    async function render(n) {
+      const opt = OPTIONS[n];
+      const big = document.createElement("canvas");
+      big.width = W * SS; big.height = H * SS;
+      stage.render(big, { ...opt.view, dpr: SS * (opt.view.dpr ?? 1) });
+      const bctx = big.getContext("2d");
+      bctx.setTransform(SS, 0, 0, SS, 0, 0);
+      opt.overlay(bctx);
+      const out = document.createElement("canvas");
+      out.width = W; out.height = H;
+      const octx = out.getContext("2d");
+      octx.imageSmoothingEnabled = true; octx.imageSmoothingQuality = "high";
+      octx.drawImage(big, 0, 0, W, H);
+      out.id = `cover-${n}`;
+      document.getElementById("out").appendChild(out);
+      return out;
+    }
+
+    window.__cover = { stage, land, fitW, fitH, OPTIONS, render };
+    window.__coverRenderAll = async () => {
+      document.getElementById("out").innerHTML = "";
+      const sizes = {};
+      for (const n of [1, 2, 3]) {
+        const c = await render(n);
+        const url = c.toDataURL("image/png");
+        const r = await fetch(`http://127.0.0.1:8799/cover-${n}.png`, { method: "POST", body: url });
+        sizes[n] = await r.text();
+      }
+      return sizes;
+    };
+    await document.fonts.ready;
+    document.getElementById("status").textContent = "Pronto.";
+  </script>
+</body>
+</html>
